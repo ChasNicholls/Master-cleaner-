@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Song Counter (Simple)</title>
+<style>
+  :root{--bg:#0f172a; --panel:#0b1220; --border:#334155; --text:#e5e7eb; --accent:#22d3ee; --muted:#9ca3af; --danger:#ef4444;}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+  header{background:#1e293b;border-bottom:1px solid var(--border);padding:14px 16px} h1{margin:0;font-size:20px}
+  main{max-width:1100px;margin:16px auto;padding:0 12px}
+  section{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px}
+  h2{margin:0 0 8px 0}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .btn{background:var(--accent);color:#082f49;border:none;border-radius:10px;padding:10px 14px;font-weight:700;cursor:pointer}
+  .btn.secondary{background:#94a3b8;color:#111827} .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+  .btn.danger{background:#ef4444;color:#fff} .btn.warn{background:#f59e0b;color:#111827} .btn:disabled{opacity:.55;cursor:not-allowed}
+  input[type=file],input[type=text]{background:#0a1020;border:1px solid var(--border);color:#e5e7eb;border-radius:10px;padding:10px 12px}
+  textarea{width:100%;min-height:140px;background:#0a1020;border:1px solid var(--border);color:#e5e7eb;border-radius:10px;padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  table{width:100%;border-collapse:collapse;margin-top:8px} th,td{border-bottom:1px solid var(--border);padding:8px 6px}
+  th{background:#0a1020;text-align:left;position:sticky;top:0} td.right,th.right{text-align:right}
+  .song-small{font-size:13px} .ignored{max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:10px;background:#0a1020;padding:8px;white-space:pre-wrap}
+  .pager{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px} .pager .btn{padding:6px 10px;border-radius:8px}
+  .muted{color:var(--muted);font-size:0.9em}
+</style>
+</head>
+<body>
+<header><h1>Song Counter (Simple)</h1></header>
+<main>
+  <section>
+    <h2>1) Load Data</h2>
+    <div class="row"><input type="file" id="fileInput" accept=".txt,.rtf" /></div>
+    <p class="muted" style="margin:6px 0">Paste or edit your list here:</p>
+    <textarea id="inputText" placeholder="Paste song list here..."></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="analyzeBtn" class="btn">Analyze</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="exportShowPreserveBtn" class="btn secondary" disabled>Export TXT (Keep headers, strip trailing numbers)</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>2) Results</h2>
+    <div class="row"><input type="text" id="filterInput" placeholder="Filter songs..." /><span class="muted">Total lines: <span id="statTotal">0</span> | Ignored: <span id="statIgnored">0</span> | Counted songs: <span id="statCounted">0</span></span></div>
+    <table><thead><tr><th class="right">#</th><th>Song</th><th class="right">Count</th></tr></thead><tbody id="resultBody"></tbody></table>
+    <div class="pager"><button id="firstBtn" class="btn ghost">« First</button><button id="prevBtn" class="btn ghost">‹ Prev</button><span id="pageInfo" class="muted">Page 1 / 1</span><button id="nextBtn" class="btn ghost">Next ›</button><button id="lastBtn" class="btn ghost">Last »</button></div>
+  </section>
+</main>
+<script>
+const els={file:document.getElementById('fileInput'),input:document.getElementById('inputText'),analyze:document.getElementById('analyzeBtn'),resultBody:document.getElementById('resultBody'),
+filter:document.getElementById('filterInput'),statTotal:document.getElementById('statTotal'),statIgnored:document.getElementById('statIgnored'),statCounted:document.getElementById('statCounted'),
+firstBtn:document.getElementById('firstBtn'),prevBtn:document.getElementById('prevBtn'),nextBtn:document.getElementById('nextBtn'),lastBtn:document.getElementById('lastBtn'),pageInfo:document.getElementById('pageInfo'),
+exportShowPreserve:document.getElementById('exportShowPreserveBtn')};
+let page=1, pageSize=12; let latestRows=[], latestDisplay=new Map(), latestTotal=0, latestIgnored=[];
+function stripRtf(rtf){let t=rtf.replace(/\par[d]?/gi,'\n').replace(/\line/gi,'\n').replace(/\tab/gi,'\t');t=t.replace(/\'([0-9a-fA-F]{2})/g,(_,h)=>String.fromCharCode(parseInt(h,16)));t=t.replace(/\u(-?\d+)\??/g,(_,u)=>{let c=parseInt(u,10); if(c<0) c+=65536; return String.fromCharCode(c);});t=t.replace(/\{\(?:colortbl|fonttbl|stylesheet|pict|header|footer|info)[\s\S]*?\}/gi,'\n');t=t.replace(/\[{}\]/g,m=>m.slice(1));t=t.replace(/\[a-z]+-?\d* ?/gi,'');t=t.replace(/[{}]/g,'');t=t.replace(/\r/g,'');t=t.replace(/[ \t]+\n/g,'\n').replace(/\n{2,}/g,'\n').trim();return t;}
+function normalizeNewlines(t){let o=t.replace(/\r\n/g,'\n').replace(/\r/g,'\n');o=o.replace(/(^|\n)\s*[Ll]\\\s*(?=\n|$)/g,'\n');o=o.replace(/[ \t]+\n/g,'\n').replace(/\n{2,}/g,'\n');return o;}
+function isHeader(line){const s=line.trim(); if(!s) return false; if(/^SHOW\b/i.test(s)) return true; if(/\bLOGGED IN MASTER LIST\b/i.test(s)) return true; if(/\bSONGS?\s*-\b/i.test(s)) return true; if(/\bGROUP\b/i.test(s)) return true; if(/^[-_=]{3,}$/.test(s)) return true; if(/\b\d{1,2}\/\d{1,2}\b/.test(s)&&/\bSHOW\b/i.test(s)) return true; return false;}
+function cleanTitle(line){line=line.replace(/\s+\d+\\?$/,''); if(/[A-Za-z0-9)]\\+$/.test(line)) line=line.replace(/\\+$/,''); line=line.replace(/\s{2,}/g,' ').trim(); return line;}
+function applyRenameKey(k){return k;}
+function analyze(){const text=normalizeNewlines(els.input.value||''); const lines=text.split('\n'); const counts=new Map(); const display=new Map(); const ignored=[]; let total=0;
+ for(const raw of lines){total++; let s=raw.trim(); if(!s){ignored.push('[blank]'); continue;} if(isHeader(s)){ignored.push('[header] '+raw); continue;} if(/^\d+\\?$/.test(s)){ignored.push('[digits] '+raw); continue;}
+  let title=cleanTitle(s); if(!title){ignored.push('[empty after clean] '+raw); continue;} let key=title.toLowerCase(); if(!display.has(key)) display.set(key,title); counts.set(key,(counts.get(key)||0)+1); }
+ latestRows=[...counts.entries()].sort((a,b)=> b[1]-a[1] || a[0].localeCompare(b[0])); latestDisplay=display; latestTotal=total; latestIgnored=ignored; page=1; render();}
+function filteredRows(){const q=(els.filter.value||'').toLowerCase(); return latestRows.filter(([k,_])=>!q||k.includes(q));}
+function render(){const rows=filteredRows(); const totalPages=Math.max(1,Math.ceil(rows.length/pageSize)); if(page>totalPages) page=totalPages; const start=(page-1)*pageSize; const slice=rows.slice(start,start+pageSize);
+ els.resultBody.innerHTML=''; let rank=start+1; for(const [k,c] of slice){const tr=document.createElement('tr'); tr.innerHTML=`<td class="right">${rank++}</td><td class="song-small">${latestDisplay.get(k)}</td><td class="right">${c}</td>`; els.resultBody.appendChild(tr);} els.pageInfo.textContent=`Page ${page} / ${totalPages}`; els.firstBtn.disabled=els.prevBtn.disabled=(page<=1); els.nextBtn.disabled=els.lastBtn.disabled=(page>=totalPages); els.statTotal.textContent=latestTotal; els.statIgnored.textContent=latestIgnored.length; els.statCounted.textContent=latestRows.length; els.exportShowPreserve.disabled=!latestRows.length;}
+function isDigitsOnlyLine(s){return /^\s*\d+\\?\s*$/.test(s);} function stripTrailingCountOnly(line){return line.replace(/\s+\d+\\?$/,'');}
+function exportShowPreservingHeaders(){const raw=normalizeNewlines(els.input.value||''); const out=raw.split('\n').map(line=>{const t=line.trim(); if(!t) return line; if(isHeader(t)) return line; if(isDigitsOnlyLine(t)) return ''; return stripTrailingCountOnly(line);}).filter(l=> l!=='' || l==='\n').join('\n'); saveFile('songlist_cleaned_preserve_headers.txt', out, 'text/plain');}
+async function saveFile(name,content,type){const blob=new Blob([content],{type}); if('showSaveFilePicker' in window){try{const handle=await window.showSaveFilePicker({suggestedName:name,types:[{description:'Files',accept:{'text/plain':['.txt']}}]}); const w=await handle.createWritable(); await w.write(blob); await w.close(); return;}catch(e){}} const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1200);}
+els.exportShowPreserve.addEventListener('click', exportShowPreservingHeaders);
+els.file.addEventListener('change',e=>{const f=e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=ev=>{const raw=ev.target.result; const text=f.name.toLowerCase().endsWith('.rtf') ? stripRtf(raw) : raw; els.input.value=normalizeNewlines(text);}; r.readAsText(f);});
+els.analyze.addEventListener('click', analyze);
+document.getElementById('filterInput').addEventListener('input', ()=>{ page=1; render(); });
+els.firstBtn.addEventListener('click', ()=>{ page=1; render(); });
+els.prevBtn.addEventListener('click', ()=>{ if(page>1){ page--; render(); } });
+els.nextBtn.addEventListener('click', ()=>{ page++; render(); });
+els.lastBtn.addEventListener('click', ()=>{ const rows=filteredRows(); page=Math.max(1, Math.ceil(rows.length/pageSize)); render(); });
+</script>
+</body>
+</html>
